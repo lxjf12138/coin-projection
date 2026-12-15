@@ -25,7 +25,7 @@ PRINT_PT, FLOOR_PT = 218.0, 7.0
 SANS, SERIF, SYM = "Liberation Sans", "Liberation Serif", "DejaVu Sans"
 # Okabe-Ito: vermillion = stop decision and its cost, bluish green = usable entropy
 C_STOP, C_USE = "#D55E00", "#009E73"
-C_INK, C_GREY, C_LINE, C_SP = "#1A1A1A", "#6B6B6B", "#A6A6A6", "#ABABAB"
+C_INK, C_GREY, C_LINE = "#1A1A1A", "#6B6B6B", "#A6A6A6"
 F_BAR, F_HL, F_STOP_LT = "#C5CBD3", "#FCEDE3", "#F2B48F"
 FL, FN, FSM = 10.5, 10.0, 9.5          # label, number and small sizes in px (x0.747 = pt)
 PAD, CH = 3.0, 12.5                    # chip padding and height
@@ -94,12 +94,12 @@ def rect(x, y, w, h, fill, stroke="none", sw=0.8, radius=0):
            f"fillColor={fill};strokeColor={stroke};strokeWidth={sw};")
 
 
-def sp(color=C_SP):
-    return f'<span style="font-family:{SYM};color:{color}">␣</span>'
+def sp():
+    return f'<span style="font-family:{SYM}">␣</span>'
 
 
 def label(s):
-    """Token text with the leading-space mark drawn in light grey from DejaVu Sans."""
+    """Token text with the leading-space mark from DejaVu Sans, in the colour of its word (as in Figures 2 and 3)."""
     return (sp() + s[1:]) if s.startswith("␣") else s
 
 
@@ -128,6 +128,9 @@ if abs([r[0] for r in ROWS].index(W_S) - [r[0] for r in ROWS].index(V_S)) != 1:
     sys.exit(f"{V_S} and {W_S} must be adjacent in the ranked list (the brace spans two rows): {[r[0] for r in ROWS]}")
 _sm = _d["summary"]
 HSTR, HSTOP = _sm["H_str"], _sm["H_stop"]
+# the two displayed parts add up to the displayed total (largest remainder: the stop term keeps its rounding)
+USABLE = round(HSTR, 2) - round(HSTOP, 2)
+assert abs(USABLE - (HSTR - HSTOP)) < 0.01, (USABLE, HSTR - HSTOP)
 STOP_WEEK = next(n["stopterm"] for n in _d["nodes"] if n["s"] == V_S)
 _sp = next(x for x in _d["splits"] if x["v"] == V_S and x["w"] == W_S)
 REM, P_SPLIT = _sp["rem"], _sp["p_split"]
@@ -177,13 +180,13 @@ x = chip(XC, yr + 12, V_S)
 x = chip(x + 2, yr + 12, REM)
 text(x + 2.5, yr + 6, 10, 12, "→", FSM, color=C_GREY, font=SYM)
 chip(x + 13.5, yr + 12, W_S)
-text(XC, yr + 24, WC, 12, f'{italic("p", FSM + 1)} ≈ {_m}×10<sup style="font-size:{FSM - 2.5}px">−{-_e}</sup> at this step',
-     FSM, color=C_GREY, plain=f"p ≈ {_m}×10-{-_e} at this step")
+text(XC, yr + 24, WC, 12, f'{italic("p", FSM + 1)}({label(V_S)}, {REM}) ≈ {_m}×10<sup style="font-size:{FSM - 2.5}px">−{-_e}</sup>',
+     FSM, color=C_GREY, plain=f"p({V_S}, {REM}) ≈ {_m}×10-{-_e}")
 # real cost: the stop-or-go decision at ␣week; the brace tip points at its heading
 yc = ymid
 text(XC, yc - 6, WC, 12, "<b>real cost</b>", FSM, color=C_STOP, plain="real cost", bold=True)
 text(XC, yc + 8, WC, 12, f"stop at {label(V_S)} or go on?", FSM, plain=f"stop at {V_S} or go on?")
-text(XC, yc + 21, WC, 12, f"unusable: <b>{STOP_WEEK:.2f} bits</b>", FSM, color=C_STOP, plain=f"unusable: {STOP_WEEK:.2f} bits")
+text(XC, yc + 21, WC, 12, f"carries <b>{STOP_WEEK:.2f} bits</b>", FSM, color=C_STOP, plain=f"carries {STOP_WEEK:.2f} bits")
 
 # ---------------- the step's entropy ----------------
 yb = ymore + 25
@@ -193,15 +196,17 @@ xs = x1b - HSTOP * sc
 text(x0b, yb - 13, 200, 12, f"this step: {HSTR:.2f} bits", FSM, color=C_GREY, plain=f"this step: {HSTR:.2f} bits")
 rect(x0b, yb, xs - x0b - 0.8, 12.5, C_USE, radius=2)
 rect(xs + 0.8, yb, x1b - xs - 0.8, 12.5, C_STOP, radius=2)
-text(x0b + 5, yb, xs - x0b - 10, 12.5, f'<span style="color:#FFFFFF">usable with one token history: <b>{HSTR - HSTOP:.2f}</b></span>',
-     FSM, plain=f"usable with one token history: {HSTR - HSTOP:.2f}")
-xm_stop = (xs + 0.8 + x1b) / 2
-line([(xm_stop, yb + 13.0), (xm_stop, yb + 20.5), (xm_stop - 5.0, yb + 20.5)], C_STOP, width=0.85)
-text(x1b - 190, yb + 14.5, 190 - (x1b - xm_stop + 6.5), 12,
-     f'unusable: <b style="color:{C_STOP}">{HSTOP:.2f}</b> (stop, {HSTOP / HSTR:.0%})', FSM,
-     color=C_INK, align="right", plain=f"unusable: {HSTOP:.2f} (stop, {HSTOP / HSTR:.0%})")
+text(x0b + 5, yb, xs - x0b - 10, 12.5, f'<span style="color:#FFFFFF">usable by single-history exact schemes: <b>{USABLE:.2f}</b></span>',
+     FSM, plain=f"usable by single-history exact schemes: {USABLE:.2f}")
+S_LAB = f"stop entropy: {HSTOP:.2f} ({HSTOP / HSTR:.0%})"
+w_tot = tw(f"this step: {HSTR:.2f} bits", FSM)
+text(x1b - 150, yb - 13, 150, 12,
+     f'stop entropy: <b style="color:{C_STOP}">{HSTOP:.2f}</b> ({HSTOP / HSTR:.0%})', FSM,
+     color=C_INK, align="right", plain=S_LAB)
+if x0b + w_tot + 12 > x1b - tw(S_LAB, FSM):
+    checks.append("bar labels collide: step total and stop entropy")
 
-H_PAGE = yb + 28.5
+H_PAGE = yb + 13.5
 xml = ('<mxfile host="fig1_drawio.py"><diagram id="fig1" name="Figure 1"><mxGraphModel dx="0" dy="0" grid="0" gridSize="5" '
        f'guides="1" tooltips="1" connect="0" arrows="0" fold="1" page="1" pageScale="1" pageWidth="{W:.0f}" pageHeight="{H_PAGE:.0f}" '
        'math="0" shadow="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/>' + "".join(cells) + "</root></mxGraphModel></diagram></mxfile>")

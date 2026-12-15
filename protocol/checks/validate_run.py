@@ -55,7 +55,9 @@ def validate(path, one_machine, max_incomplete):
                 errs.append(f"{m} k={k} s={s}: {r['n_tokens']} tokens for T={r['T']}")
             if r.get("recv_checked"):
                 checked += 1
-                if not r.get("correct"):
+                # ReTokSync records "recv_match": the receiver's bits equal the sender's own prediction of them
+                # (its errors before repair are counted separately); every other method records "correct"
+                if not r.get("correct", r.get("recv_match")):
                     if m == "native":
                         native_fail += 1
                     else:

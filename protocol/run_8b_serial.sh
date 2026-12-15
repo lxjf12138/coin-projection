@@ -18,12 +18,14 @@
 #          R8s Stepwise (k=256) added to the R8 and R8c files   R10 coders: Discop and arithmetic coding in
 #             place of range coding (Native, SyncPool, coin; the first N_ROB texts of R2)
 #          R11 ReTokSync on Discop (the first N_RTS texts of R2's prompts, keys and streams)
+#          RS  replay of Native's R2 texts (one forward per text, CPU workers): finite-text correction,
+#             unlock histogram of logit(q), top-200 stop strings, largest logit span (needs R2)
 #          P  CPU only, after R2 R4 R5: GoF draws, Native fallback, non-canonical counts, Stepwise diagnosis,
 #             tokenizer origins
 #          R1x e0 atlas of each model on the other two languages (forward only)
 #          R2r receivers of SyncPool and coin projection on the texts of R2 that RECV_FIRST left undecoded
 #             (same prompts, keys and streams; own file, compared with the R2 records afterwards)
-#          plan order: R0 R9 R1 F R5 R2 R4 T TB R9b R6 R8 R8c P, then R8s R10 R11, then R1x R2r
+#          plan order: R0 R9 R1 F R5 R2 R4 T TB R9b R6 R8 R8c P, then R8s R10 R11, then R1x R2r, then RS
 # Env:     SCALE (8b | smoke), M (models root), D (C4 prompts dir), OUT (results), STEPWISE_SRC, LAS_RELEASE, PY,
 #          THREADS (default: the cgroup quota, at most 8), CPUSET (optional taskset list), N (texts per cell, 100),
 #          N_RTS (ReTokSync texts per cell, 50),
@@ -197,7 +199,7 @@ r2_one() {  # $5 start $6 count: the main table, seven methods x KS
     --steps-out "$OUT/steps_e1_$1.jsonl" || return $?
   validate "$OUT/e1_$1.jsonl"
 }
-r4_one() {  # LAS (public release planner, tau = 0) on the same prompts, keys and streams as R2
+r4_one() {  # LAS (public release planner, policy las) on the same prompts, keys and streams as R2
   c4job "R4 las $1 [$5,+$6)" "$1" "$2" "$3" "$4" --methods las --k $KS --start "$5" --samples "$6" \
     "${STREAM[@]}" --skip-done --out "$OUT/e1_$1.jsonl" --steps-out "$OUT/steps_e1_$1.jsonl" || return $?
   validate "$OUT/e1_$1.jsonl"
@@ -277,6 +279,10 @@ r11_one() {  # ReTokSync: Discop coder, its reset after a merge, bits repaired o
     --skip-done --out "$OUT/e1_${tag}_retoksync.jsonl" || return $?
   validate "$OUT/e1_${tag}_retoksync.jsonl"
 }
+rs_one() {  # needs R2 records; forward only, the statistics run on THREADS CPU workers
+  job "RS replay $1" $PY -I -u "$P/replay_stats.py" --tag "$1" --model-dir "$M/$2" \
+    --in "$OUT/e1_$1.jsonl" --out "$OUT/replay_$1.jsonl" --T "$T" --max-sample "$N" --workers "$THREADS"
+}
 r1x_one() {  # the decomposition of R1 with each model on the prompts of the other two languages
   local tag=$1 dir=$2 own=$3 l u
   for l in en zh ja; do
@@ -341,6 +347,7 @@ for stage in "$@"; do
     R11) each r11_one ;;
     R1x) each r1x_one ;;
     R2r) each r2r_one ;;
+    RS) each rs_one ;;
     R9) each r9_one ;;
     R9b) each r9b_one ;;
     P) p_all ;;

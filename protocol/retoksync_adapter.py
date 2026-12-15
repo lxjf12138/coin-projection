@@ -144,8 +144,10 @@ def _kl_full(q, p):
 
 def send_stream(env, k, prompt, stream, key, T, extra=8, measure_kl=True, max_emit=None):
     """Same contract as c4proto.send_stream with coder Discop.  The text has at least T tokens in the receiver's
-    view and ends on a UTF-8 boundary; the sender gives up after max_emit emitted tokens (default T + extra + 64)."""
-    cap = max_emit if max_emit else T + extra + 64
+    view and ends on a UTF-8 boundary; the sender gives up after max_emit emitted tokens (default 2,000).  One
+    released text (English, k=256, sample 37: it continues a table, and each space it emits merges with the run before
+    it) needs 237 emitted tokens; every other text needs at most 150."""
+    cap = max_emit if max_emit else 2000
     prompt_ids = [int(t) for t in env.tok(prompt)["input_ids"]]
     t0 = time.perf_counter()
     vs = ViewStepper(env, prompt_ids)
@@ -295,7 +297,7 @@ def main():
     ap.add_argument("--skip-done", action="store_true")
     ap.add_argument("--no-recv", action="store_true")
     ap.add_argument("--no-kl", action="store_true")
-    ap.add_argument("--max-emit", type=int, default=None, help="cap on emitted tokens (default T + 72)")
+    ap.add_argument("--max-emit", type=int, default=None, help="cap on emitted tokens (default 2000)")
     args = ap.parse_args()
 
     done = set()

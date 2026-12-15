@@ -10,3 +10,4 @@ runs*/
 *.blg
 *.bbl
 .DS_Store
+results/

@@ -262,6 +262,12 @@ class RRCCoder:
         digits = int((Decimal(bit_length) * Decimal(2).log10()).to_integral_value(rounding=decimal.ROUND_CEILING))
         self._ctx = decimal.Context(prec=digits + margin)
         self.L = Decimal(0)
+        # The initial upper end is evaluated in the ambient decimal context (28 significant digits by default), so
+        # it is 2**bit_length rounded; all later arithmetic runs in self._ctx.  The first rotation is uniform over
+        # [L, R), so the token law does not depend on this rounding.  For the 8,192-bit streams of the runs it
+        # rounds up, so every stream value lies inside [0, R); were it to round down, a stream value in
+        # [R, 2**bit_length), a fraction below 1e-27 of streams, would wrap around.  Kept as run, so that the
+        # released records reproduce bit for bit.
         self.R = Decimal(2) ** bit_length
         self.d_s = None
         self.history = []
@@ -1363,7 +1369,7 @@ def run_fixed(env, args, fh, stats, method, k, s, prompt, stream, key, steps_fh=
         t0 = time.perf_counter()
         try:
             if method == "las":
-                got, nrecv, _ = las_adapter.receive(env, k, prompt, text, key, len(stream))
+                got, nrecv, _ = las_adapter.receive(env, k, prompt, text, key, len(stream), args.T, extra=extra)
             else:
                 got, nrecv = receive(env, method, k, prompt, text, key, len(stream),
                                      max_steps=args.T + extra + 64, coder=args.coder, prefix=True)

@@ -136,7 +136,8 @@ def summarize(rows):
     out = []
     groups = collections.defaultdict(list)
     for r in rows:
-        groups[(r["method"], r["k"])].append(r["p"])
+        if r["df"] > 0 or r["outside"] > 0:     # one bin: no test
+            groups[(r["method"], r["k"])].append(r["p"])
     for (method, k), ps in sorted(groups.items(), key=lambda x: (x[0][0], x[0][1] or 1 << 30)):
         ps = np.asarray(ps)
         fisher = float(chi2.sf(-2 * np.log(np.clip(ps, 1e-300, 1.0)).sum(), 2 * ps.size))

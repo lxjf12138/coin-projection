@@ -1,9 +1,10 @@
-"""LAS (Feng et al., arXiv 2510.02332; policy `las`, i.e. tau = 0) inside the fixed-length stream protocol.
+"""LAS (Feng et al., arXiv 2510.02332; the release's policy `las`, the algorithm of the paper) inside the
+fixed-length stream protocol.
 
 Kept from the public release (imported read-only from $LAS_RELEASE; see README, 'External baselines'):
   * the selective block-frontier planner (make_selective_planner): group keys, plan / observe / advance and its
     posterior-mass invariant;
-  * the advance randomness CounterRNG(key, "advance", step); the tau = 0 gate always selects the LAS kernel.
+  * the advance randomness CounterRNG(key, "advance", step); policy `las` always selects the LAS kernel.
 Adapted (code gaps, not algorithm properties):
   * law: the next-token law every other method sees -- our model forward, a float64 softmax over the tokens
     with visible bytes (EOS and special tokens get zero mass), temperature / nucleus, then top-k renormalized.
@@ -14,12 +15,17 @@ Adapted (code gaps, not algorithm properties):
   * coder: our RRCCoder with the same per-text key, so every method shares the rotation randomness and the
     decodable-prefix rule (the release pairs LAS with DisCop);
   * model calls: one KV cache along the active path; when the planner moves to another branch, the cache is
-    cropped to the common prefix and the remainder is replayed one token at a time.  That reproduces the
-    release's prompt-prefill-then-single-token schedule, and the self-test checks it bit for bit by letting
-    the receiver rebuild every branch from the prompt instead.
-Length rule: decide until the resolved path holds at least T tokens and its bytes end on a UTF-8 boundary (fail
-past T + extra tokens) -- the rule every other method follows, where one decision is one token.  A LAS decision
-resolves one group key, often shorter than a token, so counting decisions instead would give LAS shorter texts.
+    cropped to the common prefix and the remainder is replayed one token at a time.  This gives the same
+    logits, bit for bit, as the release's schedule of rebuilding from the prompt prefill (replay="fresh"), with
+    fewer forward passes, so the reported calls per token do not overstate LAS's; the self-test checks the
+    equality by letting the receiver rebuild every branch from the prompt.
+Length rule, part of the source every method samples: a token history ends at the first length >= T at which its
+bytes are valid UTF-8, and at T + extra tokens in any case (a text that is then not valid UTF-8 is a failure, as for
+every other method).  For a single-history method this is "stop after the token that satisfies it".  LAS follows
+several candidate histories, so the rule acts on each of them: the law at a history that the rule ends puts all its
+mass on an end token (no forward pass), and the run lasts until LAS selects that end token with no candidate
+pending -- the release's own termination condition, under which its exactness covers this finite source.  The
+receiver reads the text followed by the end marker, since it sees where the text ends.
 
 Self-test (GPU, small):
     cd /tmp && python -I .../las_adapter.py --model-dir .../Llama-3.2-3B --prompt "The history of the" \
@@ -54,7 +60,7 @@ def _import_release():
     if not LAS_RELEASE:
         raise SystemExit(
             "the LAS baseline needs the public LAS release: set LAS_RELEASE to a clone of "
-            "github.com/lxjf12138/stegtext-framework (see README, 'External baselines')."
+            "github.com/lxjf12138/stegtext-framework at commit 041ea1b (see README, 'External baselines')."
         )
     rel = os.path.realpath(LAS_RELEASE)
     keep = []
@@ -131,10 +137,14 @@ class PathLaw:
     time.  replay="fresh": rebuild from the prompt prefill and append every generated token one at a time (the
     release's schedule).  Both give bit-identical logits; the self-test checks this."""
 
-    def __init__(self, env, las, prompt_ids, k, replay="crop"):
+    def __init__(self, env, las, prompt_ids, k, T, extra, replay="crop"):
         if replay not in ("crop", "fresh"):
             raise ValueError(replay)
         self.env, self.n, self.k, self.replay = env, las.n, k, replay
+        self.T, self.extra = int(T), int(extra)
+        self.end_law = torch.zeros(las.n, dtype=torch.float64)
+        self.end_law[min(las.codec.eos_ids)] = 1.0
+        self.ended = 0                    # law calls answered by the length rule (no forward pass)
         self.prompt = [int(t) for t in prompt_ids]
         s = time.perf_counter()
         self.st = env.stepper(self.prompt)
@@ -183,8 +193,18 @@ class PathLaw:
         if st._logits is None:
             raise AssertionError("no logits after the branch switch")
 
+    def ends(self, ids):
+        """The length rule at this token history (prompt included)."""
+        n = len(ids) - len(self.prompt)
+        if n < self.T:
+            return False
+        return n >= self.T + self.extra or C.utf8_ok(b"".join(self.env.table[t] for t in ids[len(self.prompt):]))
+
     def __call__(self, ids):
         ids = [int(t) for t in ids]
+        if self.ends(ids):
+            self.ended += 1
+            return self.end_law
         s = time.perf_counter()
         self._seek(ids)
         self.t_fwd += time.perf_counter() - s
@@ -208,6 +228,11 @@ def _raw(resolved: bytes) -> bytes:
     return resolved[1::2]
 
 
+def _strip_end(resolved: bytes) -> bytes:
+    from stegtext.v2.model.tokenizer_codec import EOS_STEGA
+    return resolved[: -len(EOS_STEGA)] if resolved.endswith(EOS_STEGA) else resolved
+
+
 def _run(env, k, prompt, key, T, extra, stream=None, text=None, replay="crop", max_steps=None, steps=None):
     from perf_research_selective import make_selective_planner
     from round4_2_common import CounterRNG
@@ -223,9 +248,10 @@ def _run(env, k, prompt, key, T, extra, stream=None, text=None, replay="crop", m
     ps = las.prompt_state(prompt_ids, prompt)
     planner = make_selective_planner(las.index)
     state = planner.start(ps)
-    target = None if sending else VisibleTarget(las.codec.text_to_bytes(text))
+    from stegtext.v2.model.tokenizer_codec import EOS_STEGA
+    target = None if sending else VisibleTarget(las.codec.text_to_bytes(text) + EOS_STEGA)
     ctx = MethodContext(las.codec, ps, "encode" if sending else "decode", target=target)
-    law = PathLaw(env, las, prompt_ids, k, replay)
+    law = PathLaw(env, las, prompt_ids, k, T, extra, replay)
     cd = C.RRCCoder(len(stream) if sending else max_steps[1], key)
     value = int(stream, 2) if sending else None
     surprisal = h_coder = groups = 0.0
@@ -233,24 +259,16 @@ def _run(env, k, prompt, key, T, extra, stream=None, text=None, replay="crop", m
     per = {"sur": [], "pool": [], "H_coder": [], "ms_plan": [], "ms_code": []} if steps is not None else None
     failure = None
     step = 0
-    while True:
+    while not state.terminal:
         if sending:
-            ntok = state.base_path.depth - ps.path.depth
-            if ntok >= T and C.utf8_ok(_raw(state.resolved_bytes)):
-                break
-            if ntok >= T + extra:
-                failure = "no_utf8_boundary"
-                break
             if step >= DECISION_WATCHDOG * (T + extra):
                 failure = "decision_watchdog"
                 break
         else:
             if target.done:
-                break
+                raise C.RecvError("text consumed before the end marker")
             if step >= max_steps[0]:
                 raise C.RecvError("receiver exceeded the step limit")
-        if state.terminal:
-            raise AssertionError("terminal LAS state although EOS has zero mass")
         dists = [TokenDistribution(law(state.base_path.token_ids()))] if state.expansion_mass > 0 else []
         s = time.perf_counter()
         plan = planner.plan(state, dists, ctx)
@@ -285,16 +303,25 @@ def _run(env, k, prompt, key, T, extra, stream=None, text=None, replay="crop", m
             per["ms_plan"].append(C._g(1000 * d_plan))
             per["ms_code"].append(C._g(1000 * d_code))
         mass = state.expansion_mass + math.fsum(state.retained.masses)
-        if not abs(mass - 1) < 2e-6:
+        if not state.terminal and not abs(mass - 1) < 2e-6:
             raise AssertionError(f"LAS posterior mass {mass}")
         step += 1
+    if not sending and not target.done:
+        raise C.RecvError("end marker decoded before the end of the text")
     path = state.base_path.token_ids()
     n0 = len(prompt_ids)
     gen = [int(t) for t in path[n0:]]
-    if las.codec.tokens_to_bytes(gen) != state.resolved_bytes:
+    if state.terminal:
+        if not las.codec.is_eos(gen[-1]):
+            raise AssertionError("terminal LAS path does not end with the end token")
+        gen = gen[:-1]
+    resolved = _strip_end(state.resolved_bytes)
+    if las.codec.tokens_to_bytes(gen) != resolved:
         raise AssertionError("final LAS path does not realize the resolved bytes")
+    if failure is None and not C.utf8_ok(_raw(resolved)):
+        failure = "no_utf8_boundary"
     covs, hs, hk = [], [], []          # along the final path, one entry per token
-    for j in range(n0, len(path)):
+    for j in range(n0, n0 + len(gen)):
         cov, h, h_k = law.info[tuple(path[:j])]
         covs.append(cov)
         hs.append(h)
@@ -302,7 +329,7 @@ def _run(env, k, prompt, key, T, extra, stream=None, text=None, replay="crop", m
     n = max(len(gen), 1)
     diag = C.DIAG and bool(hs)
     rec = dict(complete=failure is None, failure=failure, n_tokens=len(gen), n_decisions=step, T=T,
-               utf8_valid=C.utf8_ok(_raw(state.resolved_bytes)), surprisal_bits=surprisal,
+               utf8_valid=C.utf8_ok(_raw(resolved)), surprisal_bits=surprisal, ended_by_rule=law.ended,
                free_bits=C.coder_width_bits(cd),
                t_send=time.perf_counter() - t0, cpu_send=time.process_time() - c0,
                ms_prefill=1000 * law.t_prefill, ms_plan=1000 * t_plan / n, ms_fwd=1000 * law.t_fwd / n,
@@ -324,7 +351,7 @@ def _run(env, k, prompt, key, T, extra, stream=None, text=None, replay="crop", m
             per["tok_H_full"] = [C._g(h) for h in hs]
             per["tok_H_topk"] = [C._g(h) for h in hk]
         steps.update(per)
-    out = _raw(state.resolved_bytes)
+    out = _raw(resolved)
     return rec, out, cd, prompt_ids
 
 
@@ -349,12 +376,12 @@ def send_stream(env, k, prompt, stream, key, T, extra=8, replay="crop", steps=No
     return rec, out.decode("utf-8", errors="replace"), prompt_ids
 
 
-def receive(env, k, prompt, text, key, bit_length, max_steps=None, replay="crop"):
-    """Stream bits fixed by the text: the release receiver (observe) driving the shared RRC decoder.
-    max_steps bounds decisions (default: the sender's watchdog for a text of this many bytes)."""
+def receive(env, k, prompt, text, key, bit_length, T, extra=8, max_steps=None, replay="crop"):
+    """Stream bits fixed by the text: the release receiver (observe) driving the shared RRC decoder, with the
+    sender's length rule.  max_steps bounds decisions (default: the sender's watchdog for a text of this size)."""
     if max_steps is None:
-        max_steps = DECISION_WATCHDOG * (len(text.encode("utf-8")) + 1)
-    rec, _, cd, _ = _run(env, k, prompt, key, None, None, text=text, replay=replay,
+        max_steps = DECISION_WATCHDOG * (len(text.encode("utf-8")) + 2)
+    rec, _, cd, _ = _run(env, k, prompt, key, T, extra, text=text, replay=replay,
                          max_steps=(max_steps, bit_length))
     try:
         return C.decodable_prefix(cd), rec["n_decisions"], rec
@@ -385,7 +412,7 @@ def main():
             rec, text, _ = send_stream(env, k, prompt, stream, key, args.T)
             status = "INCOMPLETE " + str(rec["failure"]) if not rec["complete"] else ""
             if rec["complete"]:
-                got, nd, rr = receive(env, k, prompt, text, key, len(stream), replay="fresh")
+                got, nd, rr = receive(env, k, prompt, text, key, len(stream), args.T, replay="fresh")
                 same_laws = rr["laws_hash"] == rec["laws_hash"]
                 status = ("ok" if got == rec["bits"] and nd == rec["n_decisions"] else "WRONG") + \
                          ("" if same_laws else " LAW-MISMATCH")

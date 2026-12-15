@@ -4,6 +4,8 @@ transformers==5.23.0
 tokenizers==0.23.3
 numpy==2.4.6
 safetensors==0.8.0
+cryptography==42.0.5   # AES-256 stop coins (protocol/coin_core.py)
 matplotlib==3.11.0
+scipy==1.18.1          # chi-square tail of the GoF test (protocol/gof_single_step.py)
 # only for data/fetch_c4.py
 datasets>=4.0

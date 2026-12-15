@@ -4,6 +4,9 @@
   R10  e1_{tag}_coder_discop.jsonl  Native, SyncPool and coin projection with Discop on the same prompts, keys, streams
   main e1_{tag}.jsonl               SyncPool at k=64 (range coder): the rate of ReTokSync's correction channel
 
+Util, as everywhere in the paper, is a ratio of sums over the texts of a cell (total payload bits over total full-model
+entropy along the texts), so the R10 columns equal those of tab:coders.
+
 Correction cost (the paper's two-channel design, supplement App. D: one correction text per group of 10 texts, one item
 per wrong token = its position and replacement fragment): an Elias-gamma count of the wrong tokens, then for each wrong
 token its position among the group's tokens and the correct bits it should carry (the receiver knows how many bits it
@@ -50,12 +53,29 @@ def gamma_bits(n):
     return 2 * int(math.floor(math.log2(n))) + 1
 
 
-def boot_ratio(a, b, rng, n=2000):
-    """mean(a) / mean(b) with a 95% bootstrap interval, paired by text."""
-    a, b = np.asarray(a, float), np.asarray(b, float)
+def bits_ent(r):
+    """Payload bits and full-model entropy (bits) of one text; Util of a cell is sum(bits) / sum(entropy), as in
+    make_figs.cell_stats (an unfinished text carries no bits).  The entropy is summed over the steps the sender
+    took: ReTokSync's receiver view can have fewer tokens than it emitted, so its records carry H_full_sum."""
+    ent = r.get("H_full_sum")
+    if ent is None:
+        ent = float(r["H_full"]) * float(r["n_tokens"])
+    return (float(r["n_bits"]) if r["complete"] else 0.0), float(ent)
+
+
+def tot_util(rs):
+    be = np.array([bits_ent(r) for r in rs], float)
+    return float(be[:, 0].sum() / be[:, 1].sum())
+
+
+def boot_ratio(ra, rb, rng, n=2000):
+    """Util(ra) / Util(rb), each a ratio of sums over its texts, with a 95% bootstrap interval paired by text."""
+    a = np.array([bits_ent(r) for r in ra], float)
+    b = np.array([bits_ent(r) for r in rb], float)
     idx = rng.integers(0, len(a), size=(n, len(a)))
-    r = a[idx].mean(1) / b[idx].mean(1)
-    return a.mean() / b.mean(), np.percentile(r, 2.5), np.percentile(r, 97.5)
+    r = (a[idx, 0].sum(1) / a[idx, 1].sum(1)) / (b[idx, 0].sum(1) / b[idx, 1].sum(1))
+    x = (a[:, 0].sum() / a[:, 1].sum()) / (b[:, 0].sum() / b[:, 1].sum())
+    return x, np.percentile(r, 2.5), np.percentile(r, 97.5)
 
 
 def main():
@@ -112,9 +132,8 @@ def main():
                 errs = [e for s in mem for e in R[s]["err_tokens"]]
                 corr += gamma_bits(len(errs) + 1) + sum(pos + span for _, span, _ in errs)
             extra_tok = corr / bpt_aux if bpt_aux == bpt_aux else float("nan")
-            util_rts = [R[s]["util"] for s in S]
             out = dict(tag=tag, k=k, n=len(cell), complete=len(S), mism=len(mism), bpt=n_bits / max(n_tok, 1),
-                       util=float(np.mean(util_rts)), ber=100 * n_err / max(n_bits, 1),
+                       util=tot_util([R[s] for s in S]), ber=100 * n_err / max(n_bits, 1),
                        text_err=100 * text_err / max(len(S), 1), text_err_n=text_err,
                        resets=1000 * resets / max(n_tok, 1), reuse=1000 * reuse / max(n_tok, 1),
                        reuse_n=reuse, und=und, kl=kl_full, kl_inf_share=100 * kl_inf / max(n_emit, 1),
@@ -123,12 +142,12 @@ def main():
                        calls=(n_emit + sum(R[s]["replayed"] for s in S)) / max(n_tok, 1))   # model calls per token
             # paired comparison with R10's Discop cells
             for m in ("native", "syncpool", "coin"):
-                pair = [(R[s]["util"], r10[(m, k, s)]["util"]) for s in S
+                pair = [(R[s], r10[(m, k, s)]) for s in S
                         if (m, k, s) in r10 and r10[(m, k, s)].get("complete") and r10[(m, k, s)].get("util") is not None]
                 if pair:
                     a, b = zip(*pair)
                     out[f"ratio_{m}"] = boot_ratio(b, a, rng)       # method / ReTokSync
-                    out[f"util_{m}"] = float(np.mean(b))
+                    out[f"util_{m}"] = tot_util(b)
             nat = [r10[("native", k, s)] for s in range(50) if ("native", k, s) in r10]
             nat_chk = [r for r in nat if r.get("recv_checked")]
             out["native_fail"] = 100 * sum(not r.get("correct") for r in nat_chk) / max(len(nat_chk), 1)
@@ -140,7 +159,7 @@ def main():
             if "ratio_coin" in out:
                 out["e2e_vs_coin"] = (1 + extra_tok / max(n_tok, 1)) * out["ratio_coin"][0]   # coin / e2e ReTokSync
                 out["rts_coin"] = 1 / out["ratio_coin"][0]                        # ReTokSync / coin, primary tokens
-                a, b = zip(*[(R[s]["util"], r10[("coin", k, s)]["util"]) for s in S
+                a, b = zip(*[(R[s], r10[("coin", k, s)]) for s in S
                              if ("coin", k, s) in r10 and r10[("coin", k, s)].get("complete")
                              and r10[("coin", k, s)].get("util") is not None])
                 out["ratio_rts_coin"] = boot_ratio(a, b, rng)                     # ReTokSync / coin with interval
