@@ -1,4 +1,4 @@
-"""Replay of Native's texts (ordinary top-k sampling, the texts of the main table) for the revision statistics.
+"""Replay of Native's texts (ordinary top-k sampling, the texts of the main table) for the appendix statistics.
 
 For every Native case of an E1 file (prompt + token_ids), one teacher-forced forward pass over prompt + text gives
 the logits of every step; the per-step statistics run on CPU workers.  Per step t (1-based) of a case with k:

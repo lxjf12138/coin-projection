@@ -1,4 +1,4 @@
-"""Numbers added in the 2026-12-03 revision, from the same records as make_figs.py (no GPU).
+"""Further numbers of the paper, from the same records as make_figs.py (no GPU).
 
   calls      model calls per token of LAS (sender forwards over tokens, on the texts of Table 2), bits per call of
              coin projection and LAS, their ratio, and LAS's extra bits per extra call over coin projection;

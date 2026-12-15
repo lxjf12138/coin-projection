@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Experiments for the ARR revision, strictly serial on ONE GPU (SCALE=8b: the rented card; SCALE=smoke: the
-# local structural fixture with small models, whose outputs are never paper numbers).
+# Every experiment of the paper, strictly serial on ONE GPU (SCALE=8b: the 8B models; SCALE=smoke: small models
+# and a few texts each, a structural check whose outputs are never paper numbers).
 #
 # Protocol for every comparison stage: fixed-length stegotexts (--stop fixed).  Each text has T tokens (plus at
 # most 8 to reach a UTF-8 boundary) and embeds a 64*T-bit random stream with the rotation range coder; prompts,
@@ -11,8 +11,8 @@
 # stops at the first result no analysis could repair).  Every job is resumable (--skip-done / per-file outputs).
 #
 # Usage:   run_8b_serial.sh STAGE [STAGE ...]
-#          R0 checks + smoke   R9 equivalence   R1 e0 atlas   F figure data (Fig 1/3, Llama-3.1-8B)
-#          R5 gof-states   R2 main table (7 methods)   R4 LAS   T timing (lean, interleaved, one machine)
+#          R0 checks + smoke   R9 equivalence   R1 e0 atlas   F figure data (Fig 1, Llama-3.1-8B)
+#          R5 gof-states   R2 main table (7 methods)   R4 LAS   T timing (lean, interleaved)
 #          TB per-step CPU microbenchmark on the R5 states   R9b on-trajectory decomposition (needs R2)
 #          R6 long texts   R8 temperature / nucleus   R8c long prompts
 #          R8s Stepwise (k=256) added to the R8 and R8c files   R10 coders: Discop and arithmetic coding in
@@ -210,7 +210,7 @@ r5_one() {  # GPU part of the GoF test: save the fixed states; the draws run lat
     --prompts "$D/c4_${lang}_1000.jsonl" --unit "$unit" --n-ctx "$GOF_CTX" --draws 0 \
     --states-out "$OUT/gof_states_$tag.npz" --out "$OUT/gof_states_$tag.meta.jsonl"
 }
-t_one() {  # W6 timing: lean code (no diagnostics), methods interleaved per text, warm-up, receivers timed too
+t_one() {  # timing: lean code (no diagnostics), methods interleaved per text, warm-up, receivers timed too
   c4job "T timing $1" "$@" --methods $METHODS las --k $KS --samples "$N_TIME" "${STREAM[@]}" --recv-first -1 \
     --mwis-solver "$MWIS" --lean --interleave --warmup 1 --skip-done --out "$OUT/timing_$1.jsonl" \
     --steps-out "$OUT/steps_timing_$1.jsonl" || return $?
@@ -226,7 +226,7 @@ r6_one() {  # long texts: T_LONG tokens at Full
     --steps-out "$OUT/steps_long_$1.jsonl" || return $?
   validate "$OUT/long_$1.jsonl"
 }
-r8_one() {  # W5: lower temperature and nucleus sampling
+r8_one() {  # lower temperature and nucleus sampling
   local tag=$1 dir=$2 lang=$3 unit=$4 s
   for s in "0.7 1.0" "1.0 0.95"; do
     set -- $s

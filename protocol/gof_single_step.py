@@ -1,4 +1,4 @@
-"""Goodness of fit of the emitted token law on fixed contexts, over many keys (review W4).
+"""Goodness of fit of the emitted token law on fixed contexts, over many keys.
 
 For each fixed state (prompt plus a short prefix drawn by ordinary sampling) we compute the
 model law p once, then draw the next token N times through the real pipeline, each draw with
@@ -7,7 +7,7 @@ homograph draw.  An exact method emits tokens with the top-k token law of ordina
 so a chi-square test of the N tokens against that law should reject at the nominal rate.
 Basic and MWIS change the law and serve as positive controls (their power grows with N KL).
 
-Usage (rented GPU):
+Usage (GPU):
   cd /tmp && python -I .../gof_single_step.py --model-dir M --tag llama31_8b --prompts P \
       --unit words --out OUT.jsonl [--k 16 256 0] [--n-ctx 20] [--draws 5000]
 Two-stage (GPU only for the forward passes):
