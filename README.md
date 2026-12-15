@@ -18,12 +18,11 @@ directories are:
   (`coin_core.py`), the adapters for LAS, ReTokSync and Stepwise, the per-stage checks, and the driver
   `run_8b_serial.sh`.
 - `plots/` — `make_figs.py`, `make_extra.py`, `make_rts.py`, `make_review.py` and `make_replay.py` write every
-  table and every `\res{}` number macro; `fig1_drawio.py`, `fig2_forest.py`, `fig3_flow.py` and `fig_plots.py`
-  draw Figures 1–5.
+  table and every `\res{}` number macro; `fig_plots.py` draws the two data figures (Figures 4 and 5) into
+  `figures/`; `fig3_dump_forest.py` and `pool_for_context.py` dump the prefix forest at one step (stage `F`).
 - `analysis/` — diagnostics for stage `P`: Stepwise consistency and the tokenizer origin of the entropy.
 - `tools/export_results.py` — turns a runs directory into records without the texts (see below).
 - `data/fetch_c4.py` — rebuilds the prompts.
-- `figures/` — the five figures of the paper (`fig1_example.drawio` is the editable source of Figure 1).
 
 The commands below write the tables, number macros and figure data under `results/`, which git ignores.
 
@@ -128,18 +127,13 @@ python -I plots/make_rts.py    --runs runs_8b --out results/tables
 python -I plots/make_review.py --runs runs_8b --out results/tables
 python -I plots/make_replay.py --runs runs_8b --out results/tables
 python -I plots/fig_plots.py                    # Figures 4 and 5 (files fig2_decomp, fig4_predict)
-python -I plots/fig2_forest.py                  # Figure 2 (illustrative probabilities)
-python -I plots/fig3_flow.py                    # Figure 3 (illustrative probabilities)
 ```
 
-Figure 1 reads the prefix forest of one step of Llama-3.1-8B, which stage `F` dumps:
+The numbers of Figure 1 come from the prefix forest of one step of Llama-3.1-8B, which stage `F` dumps; by hand:
 
 ```bash
 python -I plots/fig3_dump_forest.py models/Meta-Llama-3.1-8B 0.005 results/ "I'll call you this"
-python -I plots/fig1_drawio.py figures/fig1_example.drawio  results/I_ll_call_you_this.json
 ```
-
-The last one writes draw.io XML; the PDF of Figure 1 is exported from it with draw.io Desktop.
 
 | Stage | What it produces | Where it appears |
 |---|---|---|

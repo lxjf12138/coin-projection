@@ -11,3 +11,5 @@ runs*/
 *.bbl
 .DS_Store
 results/
+figures/*.pdf
+figures/*.png
