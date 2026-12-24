@@ -478,7 +478,7 @@ def main():
         if n_silent == 0:
             print(f"[check] {tag}: no silent Native loss ({n_err} losses); revise 'decoded to wrong bits without any warning'")
         # predicted vs measured gain, paired bootstrap over sample ids
-        ratio_ci = {}      # k -> 95% paired interval of coin/SyncPool utilization (decides bold in the tables)
+        ratio_ci = {}      # k -> 95% paired interval of coin/SyncPool utilization
         for k in KS:
             if ("coin", k) not in cases or ("syncpool", k) not in cases:
                 continue
@@ -516,12 +516,9 @@ def main():
             side["above" if pred < lo else "below" if pred > hi else "inside"] += 1
             if math.isfinite(pred_traj):   # the same ratio at the states of coin's own texts
                 side["traj_" + ("above" if pred_traj < lo else "below" if pred_traj > hi else "inside")] += 1
-        def separated(m, k):
-            """bold the exact zero-error winner only when the paired 95% interval of the ratio excludes 1"""
-            if k not in ratio_ci:
-                return False
-            lo, hi = ratio_ci[k]
-            return (m == "coin" and lo > 1) or (m == "syncpool" and hi < 1)
+        for k, (lo, hi) in ratio_ci.items():     # the caption of the main table relies on this
+            if not lo > 1:
+                print(f"[check] {tag} k={k}: coin/SyncPool utilization interval [{lo:.2f}, {hi:.2f}] does not exclude 1")
 
         # main table rows
         name, lang = DISPLAY[tag]
@@ -541,10 +538,7 @@ def main():
                 if st is None:
                     cells += ["---"] * 3
                     continue
-                best = separated(m, k)
                 b, u = f"{st['bpt']:.2f}", fmt_util(st["util"])
-                if best:
-                    u = rf"\textbf{{{u}}}"
                 cells += [b, u, (r"0$^\dagger$" if m == "las" else "0") if m in EXACT else fmt_kl(st["kl_sec"])]
             tab.append(f" {lead} & {MNAME[m]} & " + " & ".join(cells) + r" \\")
         tab.append(r"\midrule")
@@ -565,10 +559,7 @@ def main():
                 if st is None:
                     cells_r += ["---"] * 3
                     continue
-                best = separated(m, k)
                 b, u = f"{st['bpt']:.2f}", fmt_util(st["util"])
-                if best:
-                    u = rf"\textbf{{{u}}}"
                 cells_r += [b, u, "0" if m in EXACT else fmt_kl(st["kl_sec"])]
             tab_rest.append(f" {lead_r} & {MNAME[m]} & " + " & ".join(cells_r) + r" \\")
         tab_rest.append(r"\midrule")
